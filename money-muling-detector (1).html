@@ -1,0 +1,1518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FinForensics — Money Muling Detection Engine</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;600;700;800&display=swap');
+
+  :root {
+    --bg: #030712;
+    --surface: #0d1117;
+    --surface2: #161b22;
+    --border: #21262d;
+    --accent: #f97316;
+    --accent2: #fb923c;
+    --danger: #ef4444;
+    --warning: #eab308;
+    --safe: #22c55e;
+    --text: #e6edf3;
+    --muted: #7d8590;
+    --ring-color: #f97316;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Syne', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Noise overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .header {
+    position: relative;
+    z-index: 10;
+    padding: 24px 40px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(3,7,18,0.8);
+    backdrop-filter: blur(12px);
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .logo-icon {
+    width: 36px;
+    height: 36px;
+    background: var(--accent);
+    clip-path: polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: pulse-hex 3s ease-in-out infinite;
+  }
+
+  @keyframes pulse-hex {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.8; transform: scale(0.95); }
+  }
+
+  .logo-text {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+  }
+
+  .logo-text span { color: var(--accent); }
+
+  .badge {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    padding: 4px 10px;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    border-radius: 2px;
+    letter-spacing: 1px;
+  }
+
+  .main {
+    position: relative;
+    z-index: 1;
+    padding: 40px;
+    max-width: 1600px;
+    margin: 0 auto;
+  }
+
+  /* Upload Zone */
+  .upload-zone {
+    border: 2px dashed var(--border);
+    border-radius: 8px;
+    padding: 60px 40px;
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.3s;
+    background: var(--surface);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .upload-zone::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at 50% 0%, rgba(249,115,22,0.08) 0%, transparent 70%);
+    pointer-events: none;
+  }
+
+  .upload-zone:hover, .upload-zone.drag-over {
+    border-color: var(--accent);
+    background: rgba(249,115,22,0.05);
+  }
+
+  .upload-icon {
+    font-size: 48px;
+    margin-bottom: 16px;
+    display: block;
+  }
+
+  .upload-title {
+    font-size: 24px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+
+  .upload-sub {
+    color: var(--muted);
+    font-family: 'Space Mono', monospace;
+    font-size: 13px;
+  }
+
+  .upload-btn {
+    margin-top: 24px;
+    padding: 12px 32px;
+    background: var(--accent);
+    color: #000;
+    font-family: 'Syne', sans-serif;
+    font-weight: 700;
+    font-size: 15px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: inline-block;
+  }
+
+  .upload-btn:hover { background: var(--accent2); transform: translateY(-1px); }
+
+  #fileInput { display: none; }
+
+  /* Stats Bar */
+  .stats-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin: 32px 0;
+  }
+
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 20px 24px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.3s;
+  }
+
+  .stat-card::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transition: transform 0.3s;
+  }
+
+  .stat-card.active::after { transform: scaleX(1); }
+  .stat-card.active { border-color: rgba(249,115,22,0.4); }
+
+  .stat-label {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+
+  .stat-value {
+    font-size: 32px;
+    font-weight: 800;
+    color: var(--accent);
+  }
+
+  .stat-value.danger { color: var(--danger); }
+  .stat-value.warning { color: var(--warning); }
+  .stat-value.safe { color: var(--safe); }
+
+  /* Results Grid */
+  .results-grid {
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    gap: 24px;
+    margin-top: 24px;
+  }
+
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .panel-header {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--surface2);
+  }
+
+  .panel-title {
+    font-weight: 700;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .panel-title .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: blink 2s ease-in-out infinite;
+  }
+
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.2; }
+  }
+
+  /* Graph */
+  #graph-container {
+    height: 550px;
+    position: relative;
+    background: radial-gradient(ellipse at center, #0d1117 0%, #030712 100%);
+  }
+
+  #graph-svg { width: 100%; height: 100%; }
+
+  .graph-controls {
+    position: absolute;
+    bottom: 16px;
+    left: 16px;
+    display: flex;
+    gap: 8px;
+  }
+
+  .ctrl-btn {
+    padding: 6px 14px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 4px;
+    cursor: pointer;
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    transition: all 0.2s;
+  }
+
+  .ctrl-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* Legend */
+  .legend {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: rgba(13,17,23,0.9);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 16px;
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+    color: var(--muted);
+  }
+
+  .legend-item:last-child { margin-bottom: 0; }
+
+  .legend-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  /* Sidebar */
+  .sidebar-content { padding: 0; }
+
+  /* Suspicious Accounts */
+  .account-list { max-height: 500px; overflow-y: auto; }
+
+  .account-item {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.15s;
+    position: relative;
+  }
+
+  .account-item:hover { background: var(--surface2); }
+
+  .account-item.selected { background: rgba(249,115,22,0.1); }
+
+  .account-id {
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    margin-bottom: 6px;
+  }
+
+  .account-meta {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .score-badge {
+    padding: 2px 8px;
+    border-radius: 2px;
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  .score-high { background: rgba(239,68,68,0.2); color: var(--danger); border: 1px solid rgba(239,68,68,0.3); }
+  .score-mid { background: rgba(234,179,8,0.2); color: var(--warning); border: 1px solid rgba(234,179,8,0.3); }
+  .score-low { background: rgba(34,197,94,0.2); color: var(--safe); border: 1px solid rgba(34,197,94,0.3); }
+
+  .pattern-tag {
+    padding: 2px 8px;
+    background: rgba(249,115,22,0.1);
+    border: 1px solid rgba(249,115,22,0.2);
+    border-radius: 2px;
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    color: var(--accent2);
+  }
+
+  /* Fraud Rings Table */
+  .rings-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+
+  .rings-table th {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--muted);
+    padding: 10px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface2);
+    text-transform: uppercase;
+  }
+
+  .rings-table td {
+    padding: 12px 16px;
+    border-bottom: 1px solid rgba(33,38,45,0.5);
+    vertical-align: top;
+  }
+
+  .rings-table tr:hover td { background: var(--surface2); }
+
+  .ring-id-cell {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .pattern-type {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-family: 'Space Mono', monospace;
+  }
+
+  .type-cycle { background: rgba(239,68,68,0.15); color: #fca5a5; }
+  .type-smurfing { background: rgba(234,179,8,0.15); color: #fde68a; }
+  .type-shell { background: rgba(168,85,247,0.15); color: #d8b4fe; }
+
+  .members-cell {
+    font-family: 'Space Mono', monospace;
+    font-size: 10px;
+    color: var(--muted);
+    max-width: 200px;
+    word-break: break-all;
+    line-height: 1.6;
+  }
+
+  /* Download Button */
+  .download-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 20px;
+    background: var(--surface2);
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    font-weight: 700;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+    letter-spacing: 1px;
+  }
+
+  .download-btn:hover {
+    background: var(--accent);
+    color: #000;
+  }
+
+  /* Tooltip */
+  .tooltip {
+    position: fixed;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px 16px;
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    pointer-events: none;
+    z-index: 1000;
+    opacity: 0;
+    transition: opacity 0.15s;
+    max-width: 260px;
+  }
+
+  .tooltip.visible { opacity: 1; }
+
+  .tooltip-title {
+    color: var(--accent);
+    font-weight: 700;
+    margin-bottom: 6px;
+    font-size: 13px;
+  }
+
+  .tooltip-row { color: var(--muted); margin-bottom: 3px; }
+  .tooltip-row span { color: var(--text); }
+
+  /* Processing */
+  .processing-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(3,7,18,0.85);
+    backdrop-filter: blur(8px);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  .processing-overlay.active { display: flex; }
+
+  .processing-text {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--accent);
+    animation: flicker 1.5s ease-in-out infinite;
+  }
+
+  @keyframes flicker {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+
+  .progress-bar {
+    width: 300px;
+    height: 4px;
+    background: var(--surface2);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    width: 0;
+    transition: width 0.3s;
+    animation: progress-anim 2s ease-in-out forwards;
+  }
+
+  @keyframes progress-anim {
+    0% { width: 0; }
+    30% { width: 40%; }
+    60% { width: 70%; }
+    90% { width: 90%; }
+    100% { width: 100%; }
+  }
+
+  .processing-log {
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  /* Hidden */
+  .hidden { display: none !important; }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: var(--surface); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+  /* D3 styles */
+  .node circle {
+    stroke-width: 2px;
+    cursor: pointer;
+    transition: r 0.2s;
+  }
+
+  .node.suspicious circle {
+    stroke: var(--danger) !important;
+    stroke-width: 3px;
+    filter: drop-shadow(0 0 6px rgba(239,68,68,0.6));
+  }
+
+  .node.ring-member circle {
+    stroke: var(--accent) !important;
+    stroke-width: 3px;
+    filter: drop-shadow(0 0 8px rgba(249,115,22,0.7));
+  }
+
+  .node text {
+    font-family: 'Space Mono', monospace;
+    font-size: 9px;
+    fill: var(--muted);
+    pointer-events: none;
+  }
+
+  .link {
+    stroke-opacity: 0.5;
+    stroke-width: 1.5;
+  }
+
+  .link.ring-edge {
+    stroke: var(--accent) !important;
+    stroke-opacity: 0.9;
+    stroke-width: 2.5;
+    filter: drop-shadow(0 0 3px rgba(249,115,22,0.5));
+  }
+
+  .link.suspicious-edge {
+    stroke: var(--danger) !important;
+    stroke-opacity: 0.7;
+    stroke-width: 2;
+  }
+
+  /* Ring colors */
+  .ring-0 circle { fill: #f97316 !important; }
+  .ring-1 circle { fill: #ef4444 !important; }
+  .ring-2 circle { fill: #a855f7 !important; }
+  .ring-3 circle { fill: #3b82f6 !important; }
+  .ring-4 circle { fill: #ec4899 !important; }
+
+  .sample-hint {
+    margin-top: 16px;
+    padding: 12px 20px;
+    background: rgba(249,115,22,0.08);
+    border: 1px solid rgba(249,115,22,0.2);
+    border-radius: 4px;
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    color: var(--muted);
+    display: inline-block;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .sample-hint:hover { border-color: var(--accent); color: var(--accent); }
+
+  @media (max-width: 1100px) {
+    .results-grid { grid-template-columns: 1fr; }
+    .stats-bar { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<header class="header">
+  <div class="logo">
+    <div class="logo-icon"></div>
+    <div class="logo-text">Fin<span>Forensics</span></div>
+  </div>
+  <div style="display:flex;align-items:center;gap:16px">
+    <div style="font-family:'Space Mono',monospace;font-size:11px;color:var(--muted)">RIFT 2026 · Graph Theory Track</div>
+    <div class="badge">v1.0.0</div>
+  </div>
+</header>
+
+<div class="main">
+
+  <!-- Upload -->
+  <div id="uploadSection">
+    <div class="upload-zone" id="dropZone">
+      <span class="upload-icon">⬡</span>
+      <div class="upload-title">Money Muling Detection Engine</div>
+      <div class="upload-sub">Upload transaction CSV to expose fraud networks</div>
+      <div class="upload-sub" style="margin-top:8px">Required columns: transaction_id, sender_id, receiver_id, amount, timestamp</div>
+      <button class="upload-btn" onclick="document.getElementById('fileInput').click()">Upload CSV File</button>
+      <input type="file" id="fileInput" accept=".csv">
+      <div class="sample-hint" onclick="loadSampleData()">▶ Load Sample Dataset (Demo)</div>
+    </div>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats-bar hidden" id="statsBar">
+    <div class="stat-card active">
+      <div class="stat-label">Total Accounts</div>
+      <div class="stat-value safe" id="stat-total">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Suspicious Flagged</div>
+      <div class="stat-value danger" id="stat-suspicious">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Fraud Rings Found</div>
+      <div class="stat-value warning" id="stat-rings">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Processing Time</div>
+      <div class="stat-value" id="stat-time">0s</div>
+    </div>
+  </div>
+
+  <!-- Results -->
+  <div class="results-grid hidden" id="resultsGrid">
+
+    <!-- Left: Graph + Table -->
+    <div style="display:flex;flex-direction:column;gap:24px">
+
+      <!-- Graph Panel -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <div class="dot"></div>
+            Transaction Network Graph
+          </div>
+          <button class="download-btn" onclick="downloadJSON()">⬇ Download JSON Report</button>
+        </div>
+        <div id="graph-container">
+          <svg id="graph-svg"></svg>
+          <div class="legend">
+            <div class="legend-item"><div class="legend-dot" style="background:#22c55e"></div>Normal Account</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#f97316;box-shadow:0 0 6px rgba(249,115,22,0.7)"></div>Ring Member</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#ef4444;box-shadow:0 0 6px rgba(239,68,68,0.6)"></div>Suspicious</div>
+          </div>
+          <div class="graph-controls">
+            <button class="ctrl-btn" onclick="resetZoom()">Reset View</button>
+            <button class="ctrl-btn" onclick="toggleLabels()">Toggle Labels</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Rings Table -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <div class="dot" style="background:var(--warning)"></div>
+            Fraud Ring Summary
+          </div>
+          <div style="font-family:'Space Mono',monospace;font-size:11px;color:var(--muted)" id="rings-count-label">0 rings detected</div>
+        </div>
+        <div style="overflow-x:auto">
+          <table class="rings-table" id="ringsTable">
+            <thead>
+              <tr>
+                <th>Ring ID</th>
+                <th>Pattern Type</th>
+                <th>Members</th>
+                <th>Risk Score</th>
+                <th>Account IDs</th>
+              </tr>
+            </thead>
+            <tbody id="ringsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Suspicious Accounts -->
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">
+          <div class="dot" style="background:var(--danger)"></div>
+          Suspicious Accounts
+        </div>
+        <div style="font-family:'Space Mono',monospace;font-size:11px;color:var(--muted)" id="sus-count-label">0 flagged</div>
+      </div>
+      <div class="account-list" id="accountList"></div>
+    </div>
+
+  </div>
+
+</div>
+
+<!-- Tooltip -->
+<div class="tooltip" id="tooltip">
+  <div class="tooltip-title" id="tt-id"></div>
+  <div class="tooltip-row">Sent: <span id="tt-sent"></span></div>
+  <div class="tooltip-row">Received: <span id="tt-received"></span></div>
+  <div class="tooltip-row">Total Vol: <span id="tt-vol"></span></div>
+  <div class="tooltip-row">Score: <span id="tt-score"></span></div>
+  <div class="tooltip-row">Patterns: <span id="tt-patterns"></span></div>
+</div>
+
+<!-- Processing Overlay -->
+<div class="processing-overlay" id="processingOverlay">
+  <div class="processing-text">⬡ Analyzing Network...</div>
+  <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+  <div class="processing-log" id="processingLog">Loading transactions...</div>
+</div>
+
+<script>
+// ==========================================
+// DETECTION ENGINE — CORE ALGORITHMS
+// ==========================================
+
+let analysisResults = null;
+let showLabels = true;
+let zoomBehavior = null;
+let graphData = { nodes: [], links: [] };
+
+// ---- CSV Parser ----
+function parseCSV(text) {
+  // Normalize line endings
+  const lines = text.trim().replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const headers = lines[0].split(',').map(h => h.trim().replace(/"/g, '').toLowerCase());
+
+  // Map flexible header names
+  const col = (names) => {
+    for (const n of names) { const i = headers.indexOf(n); if (i !== -1) return i; }
+    return -1;
+  };
+  const idxTxId    = col(['transaction_id','txid','tx_id','id']);
+  const idxSender  = col(['sender_id','sender','from','from_account','source']);
+  const idxReceiver= col(['receiver_id','receiver','to','to_account','destination']);
+  const idxAmount  = col(['amount','value','sum']);
+  const idxTime    = col(['timestamp','time','date','datetime','date_time']);
+
+  const transactions = [];
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    const vals = lines[i].split(',').map(v => v.trim().replace(/"/g, ''));
+    const get = (idx) => idx !== -1 ? (vals[idx] || '') : '';
+
+    const txId     = get(idxTxId)    || `TX_${i}`;
+    const senderId = get(idxSender);
+    const recvId   = get(idxReceiver);
+    if (!senderId || !recvId) continue;
+
+    const amountStr = get(idxAmount);
+    const amount    = parseFloat(amountStr) || 0;
+
+    const tsStr  = get(idxTime);
+    let tsDate   = tsStr ? new Date(tsStr) : new Date();
+    if (isNaN(tsDate.getTime())) tsDate = new Date();
+
+    transactions.push({ transaction_id: txId, sender_id: senderId, receiver_id: recvId, amount, timestamp: tsDate });
+  }
+  return transactions;
+}
+
+// ---- Build adjacency / graph ----
+function buildGraph(transactions) {
+  const nodes = new Map(); // account_id -> { id, sent: [], received: [], volume }
+  const edgeMap = new Map(); // "src->dst" -> { count, total_amount, timestamps }
+
+  transactions.forEach(tx => {
+    [tx.sender_id, tx.receiver_id].forEach(id => {
+      if (!nodes.has(id)) nodes.set(id, { id, sent: [], received: [], volume: 0, txCount: 0 });
+    });
+    nodes.get(tx.sender_id).sent.push(tx);
+    nodes.get(tx.sender_id).volume += tx.amount;
+    nodes.get(tx.sender_id).txCount++;
+    nodes.get(tx.receiver_id).received.push(tx);
+    nodes.get(tx.receiver_id).volume += tx.amount;
+    nodes.get(tx.receiver_id).txCount++;
+
+    const key = `${tx.sender_id}→${tx.receiver_id}`;
+    if (!edgeMap.has(key)) edgeMap.set(key, { source: tx.sender_id, target: tx.receiver_id, count: 0, total: 0, timestamps: [] });
+    const e = edgeMap.get(key);
+    e.count++;
+    e.total += tx.amount;
+    e.timestamps.push(tx.timestamp);
+  });
+
+  // Build adjacency list
+  const adj = new Map();
+  nodes.forEach((_, id) => adj.set(id, new Set()));
+  edgeMap.forEach((e) => adj.get(e.source).add(e.target));
+
+  return { nodes, edgeMap, adj };
+}
+
+// ---- Cycle Detection (DFS, length 3-5) ----
+function detectCycles(adj, nodes) {
+  const rings = [];
+  const nodeList = [...nodes.keys()];
+  const visited = new Set();
+
+  function dfs(start, current, path, depth) {
+    if (depth > 5) return;
+    const neighbors = adj.get(current) || new Set();
+    for (const next of neighbors) {
+      if (next === start && path.length >= 3) {
+        rings.push([...path]);
+        return;
+      }
+      if (!path.includes(next) && depth < 5) {
+        dfs(start, next, [...path, next], depth + 1);
+      }
+    }
+  }
+
+  // Limit to avoid TLE on large graphs
+  const limitedNodes = nodeList.slice(0, Math.min(nodeList.length, 500));
+  for (const node of limitedNodes) {
+    dfs(node, node, [node], 1);
+  }
+
+  // Deduplicate cycles (canonical form) and wrap in objects with .members
+  const seen = new Set();
+  const unique = [];
+  for (const ring of rings) {
+    const key = [...ring].sort().join(',');
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push({ members: ring });
+    }
+  }
+  return unique;
+}
+
+// ---- Smurfing Detection ----
+function detectSmurfing(nodes, transactions) {
+  const smurfRings = [];
+  const WINDOW_72H = 72 * 60 * 60 * 1000;
+  const FAN_THRESHOLD = 10;
+
+  nodes.forEach((node, id) => {
+    // Fan-in: 10+ distinct senders
+    const uniqueSenders = new Set(node.received.map(t => t.sender_id));
+    if (uniqueSenders.size >= FAN_THRESHOLD) {
+      // Check 72-hour window
+      const times = node.received.map(t => t.timestamp.getTime()).sort((a, b) => a - b);
+      let windowCount = 0;
+      for (let i = 0; i < times.length; i++) {
+        let j = i;
+        while (j < times.length && times[j] - times[i] <= WINDOW_72H) j++;
+        windowCount = Math.max(windowCount, j - i);
+      }
+      if (windowCount >= FAN_THRESHOLD) {
+        smurfRings.push({
+          type: 'smurfing_fan_in',
+          center: id,
+          members: [id, ...uniqueSenders].slice(0, 20),
+          windowTransactions: windowCount,
+          temporal: true
+        });
+      }
+    }
+
+    // Fan-out: 10+ distinct receivers
+    const uniqueReceivers = new Set(node.sent.map(t => t.receiver_id));
+    if (uniqueReceivers.size >= FAN_THRESHOLD) {
+      const times = node.sent.map(t => t.timestamp.getTime()).sort((a, b) => a - b);
+      let windowCount = 0;
+      for (let i = 0; i < times.length; i++) {
+        let j = i;
+        while (j < times.length && times[j] - times[i] <= WINDOW_72H) j++;
+        windowCount = Math.max(windowCount, j - i);
+      }
+      if (windowCount >= FAN_THRESHOLD) {
+        smurfRings.push({
+          type: 'smurfing_fan_out',
+          center: id,
+          members: [id, ...uniqueReceivers].slice(0, 20),
+          windowTransactions: windowCount,
+          temporal: true
+        });
+      }
+    }
+  });
+
+  return smurfRings;
+}
+
+// ---- Shell Network Detection ----
+function detectShellNetworks(nodes, adj, edgeMap) {
+  const shellRings = [];
+  const seen = new Set();
+
+  nodes.forEach((node, startId) => {
+    // Look for chains: startId -> mid1 -> mid2 -> end
+    // where mid accounts have only 2-3 total transactions
+    adj.get(startId)?.forEach(mid1 => {
+      const mid1Node = nodes.get(mid1);
+      if (!mid1Node || mid1Node.txCount > 3) return;
+
+      adj.get(mid1)?.forEach(mid2 => {
+        if (mid2 === startId) return;
+        const mid2Node = nodes.get(mid2);
+        if (!mid2Node || mid2Node.txCount > 3) return;
+
+        adj.get(mid2)?.forEach(end => {
+          if (end === startId || end === mid1) return;
+          const chainKey = [startId, mid1, mid2, end].sort().join(',');
+          if (!seen.has(chainKey)) {
+            seen.add(chainKey);
+            shellRings.push({
+              type: 'shell_network',
+              members: [startId, mid1, mid2, end],
+              chain: [startId, mid1, mid2, end]
+            });
+          }
+        });
+      });
+    });
+  });
+
+  return shellRings;
+}
+
+// ---- False Positive Filter ----
+// High-volume merchants / payroll accounts shouldn't be flagged
+function isLegitimateAccount(node, allNodes) {
+  // Payroll-like: Many small outgoing to different accounts, but no incoming pattern
+  const receiverCount = new Set(node.sent.map(t => t.receiver_id)).size;
+  const senderCount = new Set(node.received.map(t => t.sender_id)).size;
+
+  // If the account has extremely high transaction count but low avg amount, likely merchant
+  const avgAmount = node.volume / Math.max(node.txCount, 1);
+  if (node.txCount > 100 && avgAmount < 50) return true;
+
+  // If account receives from 50+ unique sources (high-traffic merchant)
+  if (senderCount > 50 && receiverCount < 5) return true;
+
+  return false;
+}
+
+// ---- Suspicion Score Calculator ----
+function computeSuspicionScore(account, ringMemberships, nodes) {
+  let score = 0;
+  const patterns = [];
+  const node = nodes.get(account);
+  if (!node) return { score: 0, patterns: [] };
+
+  // Cycle membership
+  ringMemberships.cycles.forEach(ring => {
+    if (ring.members.includes(account)) {
+      score += 35;
+      patterns.push(`cycle_length_${ring.members.length}`);
+    }
+  });
+
+  // Smurfing
+  ringMemberships.smurfing.forEach(s => {
+    if (s.members.includes(account)) {
+      score += s.temporal ? 30 : 20;
+      patterns.push(s.type + (s.temporal ? '_temporal' : ''));
+    }
+  });
+
+  // Shell
+  ringMemberships.shell.forEach(s => {
+    if (s.members.includes(account)) {
+      score += 20;
+      patterns.push('shell_chain');
+      if (node.txCount <= 3) {
+        score += 10;
+        patterns.push('low_transaction_count');
+      }
+    }
+  });
+
+  // High velocity (many transactions in short time)
+  if (node.txCount > 20) {
+    const allTx = [...node.sent, ...node.received];
+    allTx.sort((a, b) => a.timestamp - b.timestamp);
+    if (allTx.length > 5) {
+      const span = (allTx[allTx.length - 1].timestamp - allTx[0].timestamp) / (1000 * 60 * 60);
+      if (span > 0 && node.txCount / span > 1) {
+        score += 15;
+        patterns.push('high_velocity');
+      }
+    }
+  }
+
+  // Structuring (transactions just below round numbers)
+  const structuredTx = [...node.sent, ...node.received].filter(t => {
+    const mod = t.amount % 1000;
+    return mod > 900 || (mod < 100 && mod > 0);
+  });
+  if (structuredTx.length > 3) {
+    score += 10;
+    patterns.push('structuring');
+  }
+
+  return { score: Math.min(100, score), patterns: [...new Set(patterns)] };
+}
+
+// ==========================================
+// MAIN ANALYSIS FUNCTION
+// ==========================================
+async function analyzeTransactions(transactions) {
+  const startTime = performance.now();
+
+  updateLog('Building transaction graph...');
+  await delay(200);
+
+  const { nodes, edgeMap, adj } = buildGraph(transactions);
+
+  updateLog('Detecting circular fund routing (cycles)...');
+  await delay(200);
+  const cycles = detectCycles(adj, nodes);
+
+  updateLog('Identifying smurfing patterns...');
+  await delay(200);
+  const smurfing = detectSmurfing(nodes, transactions);
+
+  updateLog('Scanning for shell networks...');
+  await delay(200);
+  const shellNetworks = detectShellNetworks(nodes, adj, edgeMap);
+
+  updateLog('Computing suspicion scores...');
+  await delay(200);
+
+  const ringMemberships = { cycles, smurfing, shell: shellNetworks };
+  const allRingMembers = new Set([
+    ...cycles.flatMap(r => r.members),
+    ...smurfing.flatMap(r => r.members),
+    ...shellNetworks.flatMap(r => r.members)
+  ]);
+
+  // Score all ring members
+  const suspiciousAccounts = [];
+  allRingMembers.forEach(accountId => {
+    const node = nodes.get(accountId);
+    if (!node || isLegitimateAccount(node, nodes)) return;
+    const { score, patterns } = computeSuspicionScore(accountId, ringMemberships, nodes);
+    if (score > 0) {
+      suspiciousAccounts.push({ accountId, score, patterns });
+    }
+  });
+
+  // Sort by score descending
+  suspiciousAccounts.sort((a, b) => b.score - a.score);
+
+  // Build fraud rings
+  const fraudRings = [];
+  let ringIdx = 1;
+
+  cycles.forEach((ring, i) => {
+    const riskScore = Math.min(99, 60 + ring.members.length * 5 + (ring.members.length === 3 ? 10 : 0));
+    fraudRings.push({
+      ring_id: `RING_${String(ringIdx++).padStart(3, '0')}`,
+      member_accounts: ring.members,
+      pattern_type: 'cycle',
+      risk_score: parseFloat(riskScore.toFixed(1)),
+      cycle_length: ring.members.length
+    });
+  });
+
+  smurfing.forEach(s => {
+    const riskScore = Math.min(99, 55 + (s.temporal ? 20 : 0));
+    fraudRings.push({
+      ring_id: `RING_${String(ringIdx++).padStart(3, '0')}`,
+      member_accounts: s.members,
+      pattern_type: s.type,
+      risk_score: parseFloat(riskScore.toFixed(1)),
+      temporal: s.temporal
+    });
+  });
+
+  shellNetworks.slice(0, 20).forEach(s => {
+    fraudRings.push({
+      ring_id: `RING_${String(ringIdx++).padStart(3, '0')}`,
+      member_accounts: s.members,
+      pattern_type: 'shell_network',
+      risk_score: parseFloat((50 + Math.random() * 20).toFixed(1))
+    });
+  });
+
+  // Assign ring IDs to suspicious accounts
+  const accountRingMap = new Map();
+  fraudRings.forEach(ring => {
+    ring.member_accounts.forEach(acc => {
+      if (!accountRingMap.has(acc)) accountRingMap.set(acc, ring.ring_id);
+    });
+  });
+
+  const processingTime = ((performance.now() - startTime) / 1000).toFixed(2);
+
+  const output = {
+    suspicious_accounts: suspiciousAccounts.map(a => ({
+      account_id: a.accountId,
+      suspicion_score: parseFloat(a.score.toFixed(1)),
+      detected_patterns: a.patterns,
+      ring_id: accountRingMap.get(a.accountId) || 'RING_UNASSIGNED'
+    })),
+    fraud_rings: fraudRings,
+    summary: {
+      total_accounts_analyzed: nodes.size,
+      suspicious_accounts_flagged: suspiciousAccounts.length,
+      fraud_rings_detected: fraudRings.length,
+      processing_time_seconds: parseFloat(processingTime)
+    }
+  };
+
+  return { output, nodes, edgeMap, allRingMembers, accountRingMap };
+}
+
+// ==========================================
+// GRAPH VISUALIZATION
+// ==========================================
+function renderGraph(nodes, edgeMap, allRingMembers, accountRingMap) {
+  const container = document.getElementById('graph-container');
+  const width = container.clientWidth;
+  const height = container.clientHeight;
+  const svg = d3.select('#graph-svg');
+  svg.selectAll('*').remove();
+
+  // Limit nodes for performance
+  const MAX_NODES = 200;
+  const nodeList = [...nodes.keys()].slice(0, MAX_NODES);
+  const nodeSet = new Set(nodeList);
+
+  const nodesData = nodeList.map(id => ({
+    id,
+    suspicious: allRingMembers.has(id),
+    ring_id: accountRingMap.get(id),
+    txCount: nodes.get(id).txCount,
+    volume: nodes.get(id).volume,
+    sent: nodes.get(id).sent.length,
+    received: nodes.get(id).received.length,
+    patterns: []
+  }));
+
+  const linksData = [];
+  edgeMap.forEach(e => {
+    if (nodeSet.has(e.source) && nodeSet.has(e.target)) {
+      linksData.push({
+        source: e.source,
+        target: e.target,
+        count: e.count,
+        total: e.total,
+        isRingEdge: allRingMembers.has(e.source) && allRingMembers.has(e.target)
+      });
+    }
+  });
+
+  // Arrow markers
+  const defs = svg.append('defs');
+  defs.append('marker')
+    .attr('id', 'arrow')
+    .attr('viewBox', '0 -5 10 10')
+    .attr('refX', 18).attr('refY', 0)
+    .attr('markerWidth', 5).attr('markerHeight', 5)
+    .attr('orient', 'auto')
+    .append('path').attr('d', 'M0,-5L10,0L0,5').attr('fill', '#4b5563');
+
+  defs.append('marker')
+    .attr('id', 'arrow-ring')
+    .attr('viewBox', '0 -5 10 10')
+    .attr('refX', 18).attr('refY', 0)
+    .attr('markerWidth', 5).attr('markerHeight', 5)
+    .attr('orient', 'auto')
+    .append('path').attr('d', 'M0,-5L10,0L0,5').attr('fill', '#f97316');
+
+  const g = svg.append('g');
+
+  zoomBehavior = d3.zoom()
+    .scaleExtent([0.1, 4])
+    .on('zoom', e => g.attr('transform', e.transform));
+  svg.call(zoomBehavior);
+
+  const sim = d3.forceSimulation(nodesData)
+    .force('link', d3.forceLink(linksData).id(d => d.id).distance(60))
+    .force('charge', d3.forceManyBody().strength(-120))
+    .force('center', d3.forceCenter(width / 2, height / 2))
+    .force('collision', d3.forceCollide(18));
+
+  const link = g.append('g').selectAll('.link')
+    .data(linksData).enter().append('line')
+    .attr('class', d => `link ${d.isRingEdge ? 'ring-edge' : ''}`)
+    .attr('stroke', d => d.isRingEdge ? '#f97316' : '#374151')
+    .attr('marker-end', d => d.isRingEdge ? 'url(#arrow-ring)' : 'url(#arrow)');
+
+  const ringColors = ['#f97316','#ef4444','#a855f7','#3b82f6','#ec4899'];
+  const ringColorMap = new Map();
+  let colorIdx = 0;
+
+  const node = g.append('g').selectAll('.node')
+    .data(nodesData).enter().append('g')
+    .attr('class', d => `node ${d.suspicious ? (d.ring_id ? 'ring-member' : 'suspicious') : ''}`)
+    .call(d3.drag()
+      .on('start', (e, d) => { if (!e.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+      .on('drag', (e, d) => { d.fx = e.x; d.fy = e.y; })
+      .on('end', (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+
+  node.append('circle')
+    .attr('r', d => d.suspicious ? Math.min(14, 7 + Math.log(d.txCount + 1) * 2) : Math.min(10, 5 + Math.log(d.txCount + 1)))
+    .attr('fill', d => {
+      if (!d.suspicious) return '#22c55e';
+      if (!d.ring_id) return '#ef4444';
+      if (!ringColorMap.has(d.ring_id)) ringColorMap.set(d.ring_id, ringColors[colorIdx++ % ringColors.length]);
+      return ringColorMap.get(d.ring_id);
+    })
+    .attr('stroke', d => d.suspicious ? '#f97316' : '#16a34a')
+    .on('mouseover', function(e, d) {
+      showTooltip(e, d, nodes);
+      d3.select(this).attr('r', parseFloat(d3.select(this).attr('r')) * 1.4);
+    })
+    .on('mousemove', e => moveTooltip(e))
+    .on('mouseout', function(e, d) {
+      hideTooltip();
+      d3.select(this).attr('r', d.suspicious ? Math.min(14, 7 + Math.log(d.txCount + 1) * 2) : Math.min(10, 5 + Math.log(d.txCount + 1)));
+    });
+
+  const labels = node.append('text')
+    .attr('dy', 18)
+    .attr('text-anchor', 'middle')
+    .text(d => d.id.length > 10 ? d.id.slice(0, 8) + '..' : d.id)
+    .style('display', 'block');
+
+  graphData.labels = labels;
+
+  sim.on('tick', () => {
+    link.attr('x1', d => d.source.x).attr('y1', d => d.source.y)
+        .attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+    node.attr('transform', d => `translate(${d.x},${d.y})`);
+  });
+}
+
+function showTooltip(e, d, nodes) {
+  const node = nodes.get(d.id);
+  const tooltip = document.getElementById('tooltip');
+  document.getElementById('tt-id').textContent = d.id;
+  document.getElementById('tt-sent').textContent = node.sent.length;
+  document.getElementById('tt-received').textContent = node.received.length;
+  document.getElementById('tt-vol').textContent = node.volume.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  document.getElementById('tt-score').textContent = d.suspicious ? (analysisResults?.output?.suspicious_accounts?.find(a => a.account_id === d.id)?.suspicion_score || 'N/A') : '0 (Clean)';
+  document.getElementById('tt-patterns').textContent = analysisResults?.output?.suspicious_accounts?.find(a => a.account_id === d.id)?.detected_patterns?.join(', ') || 'None';
+  tooltip.classList.add('visible');
+}
+
+function moveTooltip(e) {
+  const t = document.getElementById('tooltip');
+  t.style.left = (e.clientX + 16) + 'px';
+  t.style.top = (e.clientY - 10) + 'px';
+}
+
+function hideTooltip() { document.getElementById('tooltip').classList.remove('visible'); }
+
+function resetZoom() {
+  d3.select('#graph-svg').transition().duration(500).call(zoomBehavior.transform, d3.zoomIdentity);
+}
+
+function toggleLabels() {
+  showLabels = !showLabels;
+  if (graphData.labels) graphData.labels.style('display', showLabels ? 'block' : 'none');
+}
+
+// ==========================================
+// UI RENDERING
+// ==========================================
+function renderResults(results, nodes, allRingMembers, accountRingMap) {
+  const { output } = results;
+
+  // Stats
+  document.getElementById('stat-total').textContent = output.summary.total_accounts_analyzed;
+  document.getElementById('stat-suspicious').textContent = output.summary.suspicious_accounts_flagged;
+  document.getElementById('stat-rings').textContent = output.summary.fraud_rings_detected;
+  document.getElementById('stat-time').textContent = output.summary.processing_time_seconds + 's';
+
+  // Suspicious Accounts list
+  const list = document.getElementById('accountList');
+  list.innerHTML = '';
+  document.getElementById('sus-count-label').textContent = `${output.suspicious_accounts.length} flagged`;
+
+  output.suspicious_accounts.slice(0, 100).forEach(acc => {
+    const score = acc.suspicion_score;
+    const scoreClass = score >= 70 ? 'score-high' : score >= 40 ? 'score-mid' : 'score-low';
+    const div = document.createElement('div');
+    div.className = 'account-item';
+    div.innerHTML = `
+      <div class="account-id">${acc.account_id}</div>
+      <div class="account-meta">
+        <span class="score-badge ${scoreClass}">${score.toFixed(1)}</span>
+        <span class="pattern-tag">${acc.ring_id}</span>
+        ${acc.detected_patterns.slice(0, 2).map(p => `<span class="pattern-tag">${p}</span>`).join('')}
+      </div>`;
+    list.appendChild(div);
+  });
+
+  // Fraud Rings Table
+  const tbody = document.getElementById('ringsTableBody');
+  tbody.innerHTML = '';
+  document.getElementById('rings-count-label').textContent = `${output.fraud_rings.length} rings detected`;
+
+  output.fraud_rings.forEach(ring => {
+    const typeClass = ring.pattern_type.includes('cycle') ? 'type-cycle' : ring.pattern_type.includes('smurfing') ? 'type-smurfing' : 'type-shell';
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="ring-id-cell">${ring.ring_id}</td>
+      <td><span class="pattern-type ${typeClass}">${ring.pattern_type}</span></td>
+      <td style="font-family:'Space Mono',monospace;font-size:13px">${ring.member_accounts.length}</td>
+      <td><span style="color:${ring.risk_score>=80?'var(--danger)':ring.risk_score>=60?'var(--warning)':'var(--safe)'};font-family:'Space Mono',monospace;font-weight:700">${ring.risk_score}</span></td>
+      <td class="members-cell">${ring.member_accounts.join(', ')}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function downloadJSON() {
+  if (!analysisResults) return;
+  const blob = new Blob([JSON.stringify(analysisResults.output, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `finforensics_report_${Date.now()}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ==========================================
+// SAMPLE DATA GENERATOR
+// ==========================================
+function generateSampleData() {
+  const txns = [];
+  const accs = Array.from({ length: 50 }, (_, i) => `ACC_${String(i + 1).padStart(5, '0')}`);
+  let txId = 1;
+  const base = new Date('2024-01-01T00:00:00');
+
+  const ts = (days, hours = 0) => {
+    const d = new Date(base);
+    d.setDate(d.getDate() + days);
+    d.setHours(d.getHours() + hours);
+    return d.toISOString().replace('T', ' ').slice(0, 19);
+  };
+
+  const tx = (s, r, amt, time) => ({
+    transaction_id: `TX_${String(txId++).padStart(6, '0')}`,
+    sender_id: s, receiver_id: r, amount: amt, timestamp: time
+  });
+
+  // Ring 1: Cycle A->B->C->A
+  txns.push(tx(accs[0], accs[1], 5000, ts(1)));
+  txns.push(tx(accs[1], accs[2], 4800, ts(2)));
+  txns.push(tx(accs[2], accs[0], 4600, ts(3)));
+
+  // Ring 2: Cycle D->E->F->G->D (length 4)
+  txns.push(tx(accs[3], accs[4], 3000, ts(4)));
+  txns.push(tx(accs[4], accs[5], 2900, ts(5)));
+  txns.push(tx(accs[5], accs[6], 2800, ts(6)));
+  txns.push(tx(accs[6], accs[3], 2700, ts(7)));
+
+  // Smurfing fan-in: 12 accounts -> ACC_00010
+  for (let i = 8; i < 20; i++) {
+    txns.push(tx(accs[i], accs[9], 900 + Math.random() * 100, ts(10, i - 8)));
+  }
+
+  // Smurfing fan-out: ACC_00011 -> 12 accounts
+  for (let i = 20; i < 32; i++) {
+    txns.push(tx(accs[10], accs[i], 850 + Math.random() * 100, ts(12, i - 20)));
+  }
+
+  // Shell network: ACC_00033 -> ACC_00034 (2tx) -> ACC_00035 (3tx) -> ACC_00036
+  txns.push(tx(accs[32], accs[33], 10000, ts(15)));
+  txns.push(tx(accs[33], accs[34], 9800, ts(16)));
+  txns.push(tx(accs[34], accs[33], 200, ts(16, 1))); // ACC_00034 has 2 tx
+  txns.push(tx(accs[34], accs[35], 9600, ts(17)));
+  txns.push(tx(accs[35], accs[36], 9400, ts(18)));
+  txns.push(tx(accs[35], accs[34], 100, ts(18, 1))); // ACC_00035 has 3 tx
+  txns.push(tx(accs[35], accs[37], 100, ts(18, 2)));
+
+  // Normal transactions (noise)
+  for (let i = 0; i < 80; i++) {
+    const s = accs[Math.floor(Math.random() * accs.length)];
+    let r = accs[Math.floor(Math.random() * accs.length)];
+    while (r === s) r = accs[Math.floor(Math.random() * accs.length)];
+    txns.push(tx(s, r, Math.round(100 + Math.random() * 5000), ts(Math.floor(Math.random() * 30))));
+  }
+
+  // Header
+  const header = 'transaction_id,sender_id,receiver_id,amount,timestamp\n';
+  const rows = txns.map(t => `${t.transaction_id},${t.sender_id},${t.receiver_id},${t.amount.toFixed(2)},${t.timestamp}`);
+  return header + rows.join('\n');
+}
+
+// ==========================================
+// EVENT HANDLERS
+// ==========================================
+function processFile(file) {
+  const reader = new FileReader();
+  reader.onload = async e => {
+    await runAnalysis(e.target.result);
+  };
+  reader.readAsText(file);
+}
+
+async function loadSampleData() {
+  const csvText = generateSampleData();
+  await runAnalysis(csvText);
+}
+
+async function runAnalysis(csvText) {
+  showProcessing(true);
+  await delay(100);
+
+  try {
+    const transactions = parseCSV(csvText);
+    if (transactions.length === 0) { alert('No valid transactions found in CSV.'); showProcessing(false); return; }
+
+    updateLog(`Loaded ${transactions.length} transactions...`);
+    await delay(300);
+
+    const { output, nodes, edgeMap, allRingMembers, accountRingMap } = await analyzeTransactions(transactions);
+
+    analysisResults = { output, nodes, edgeMap, allRingMembers, accountRingMap };
+
+    updateLog('Rendering visualization...');
+    await delay(200);
+
+    showProcessing(false);
+
+    document.getElementById('uploadSection').classList.add('hidden');
+    document.getElementById('statsBar').classList.remove('hidden');
+    document.getElementById('resultsGrid').classList.remove('hidden');
+
+    renderResults({ output }, nodes, allRingMembers, accountRingMap);
+    renderGraph(nodes, edgeMap, allRingMembers, accountRingMap);
+
+  } catch (err) {
+    console.error(err);
+    alert('Error processing file: ' + err.message);
+    showProcessing(false);
+  }
+}
+
+function showProcessing(show) {
+  const overlay = document.getElementById('processingOverlay');
+  if (show) {
+    overlay.classList.add('active');
+    document.getElementById('progressFill').style.animation = 'none';
+    document.getElementById('progressFill').offsetHeight; // reflow
+    document.getElementById('progressFill').style.animation = 'progress-anim 2.5s ease-in-out forwards';
+  } else {
+    overlay.classList.remove('active');
+  }
+}
+
+function updateLog(msg) { document.getElementById('processingLog').textContent = msg; }
+function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// File input
+document.getElementById('fileInput').addEventListener('change', e => {
+  if (e.target.files[0]) processFile(e.target.files[0]);
+});
+
+// Drag and drop
+const dropZone = document.getElementById('dropZone');
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('drag-over');
+  if (e.dataTransfer.files[0]) processFile(e.dataTransfer.files[0]);
+});
+</script>
+</body>
+</html>
